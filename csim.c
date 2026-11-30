@@ -1,7 +1,11 @@
-// student id: 2024200000
-// please change the above line to your student id
+// student id: 2025201854
 
 #include <assert.h>
+#include <getopt.h>
+#include <inttypes.h>
+#include <limits.h>
+#include <stdbool.h>
+#include <unistd.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -31,9 +35,93 @@ void printHelp(const char *name)
       name, name, name);
 }
 
+typedef struct {
+  uint64_t tag, last_used;
+  bool dirty;
+} Line;
+
+typedef struct {
+  int hits, misses, evictions;
+  uint64_t clock, writebacks;
+} Stats;
+
+// A zero timestamp denotes an unused line. Every access gets a new timestamp.
+static void access_block(Line *set, int ways, uint64_t tag, bool store,
+                         Stats *stats, bool verbose)
+{
+  Line *victim = set;
+  ++stats->clock;
+  for (int i = 0; i < ways; ++i) {
+    Line *line = &set[i];
+    if (line->last_used && line->tag == tag) {
+      ++stats->hits;
+      line->last_used = stats->clock;
+      line->dirty |= store;
+      if (verbose) puts(" hit");
+      return;
+    }
+    if (line->last_used < victim->last_used) victim = line;
+  }
+  ++stats->misses;
+  if (verbose) printf(" miss");
+  if (victim->last_used) {
+    ++stats->evictions;
+    stats->writebacks += victim->dirty;
+    if (verbose) printf(" eviction");
+  }
+  *victim = (Line){tag, stats->clock, store};
+  if (verbose) putchar('\n');
+}
+
+static int number(const char *arg)
+{
+  char *end;
+  long value = strtol(arg, &end, 10);
+  return end != arg && !*end && value >= 0 && value <= INT_MAX ? (int)value : -1;
+}
+
 int main(int argc, char *argv[])
 {
-  // printHelp(argv[0]);
-  printSummary(0, 0, 0);
+  int s = -1, b = -1, ways = 0, opt;
+  bool verbose = false;
+  const char *path = NULL;
+  while ((opt = getopt(argc, argv, "hvs:E:b:t:")) != -1) {
+    switch (opt) {
+      case 'h': printHelp(argv[0]); return 0;
+      case 'v': verbose = true; break;
+      case 's': s = number(optarg); break;
+      case 'E': ways = number(optarg); break;
+      case 'b': b = number(optarg); break;
+      case 't': path = optarg; break;
+      default: return 1;
+    }
+  }
+  if (!path || optind != argc || ways < 1 || s < 0 || s >= 64 ||
+      b < 0 || b >= 64 || s > 64 - b) {
+    printHelp(argv[0]);
+    return 1;
+  }
+  uint64_t sets = UINT64_C(1) << s;
+  if (sets > SIZE_MAX / sizeof(Line) / ways) return 1;
+  FILE *trace = fopen(path, "r");
+  if (!trace) { perror(path); return 1; }
+  Line *cache = calloc(sets * ways, sizeof(*cache));
+  if (!cache) { perror("calloc"); fclose(trace); return 1; }
+  Stats stats = {0};
+  char op;
+  uint64_t address;
+  int size, reg_id, fields;
+  while ((fields = fscanf(trace, " %c %" SCNx64 ",%d %d", &op, &address, &size, &reg_id)) == 4) {
+    if (op != 'L' && op != 'S') break;
+    uint64_t block = address >> b;
+    size_t index = block & (sets - 1);
+    if (verbose) printf("%c %" PRIx64 ",%d", op, address, size);
+    access_block(cache + index * ways, ways, block >> s, op == 'S', &stats, verbose);
+  }
+  bool success = fields == EOF && !ferror(trace);
+  free(cache);
+  fclose(trace);
+  if (!success) { fputs("Invalid trace\n", stderr); return 1; }
+  printSummary(stats.hits, stats.misses, stats.evictions);
   return 0;
 }

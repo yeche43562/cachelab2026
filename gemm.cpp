@@ -43,80 +43,48 @@ void gemm_case0(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 #undef n
 #undef p
 
-#define m case1_m
-#define n case1_n
-#define p case1_p
+// Accumulate a rows-by-four output tile through the full inner dimension.
+// Flatten the tile coordinates to keep one additional register for arithmetic.
+struct Case1 { enum { rows = 6, m = case1_m, n = case1_n, p = case1_p }; };
+struct Case2 { enum { rows = 4, m = case2_m, n = case2_n, p = case2_p }; };
+struct Case3 { enum { rows = 6, m = case3_m, n = case3_n, p = case3_p }; };
+
+template <class Shape>
+static void multiply(ptr_reg &A, ptr_reg &B, ptr_reg &C)
+{
+  enum { Rows = Shape::rows, M = Shape::m, N = Shape::n, P = Shape::p, column_tiles = (P + 3) / 4 };
+  for (reg tile = 0; tile < ((M + Rows - 1) / Rows) * column_tiles; ++tile) {
+    reg sums[Rows][4];
+    for (reg k = 0; k < N; ++k) {
+      reg right[4];
+      for (reg c = 0; c < 4 && (tile % column_tiles) * 4 + c < P; ++c)
+        right[c] = B[k * P + (tile % column_tiles) * 4 + c];
+
+      for (reg r = 0; r < Rows && (tile / column_tiles) * Rows + r < M; ++r) {
+        reg left = A[((tile / column_tiles) * Rows + r) * N + k];
+        sums[r][0] += left * right[0];
+        sums[r][1] += left * right[1];
+        sums[r][2] += left * right[2];
+        sums[r][3] += left * right[3];
+      }
+    }
+    for (reg r = 0; r < Rows && (tile / column_tiles) * Rows + r < M; ++r)
+      for (reg c = 0; c < 4 && (tile % column_tiles) * 4 + c < P; ++c)
+        C[((tile / column_tiles) * Rows + r) * P + (tile % column_tiles) * 4 + c] = sums[r][c];
+  }
+}
 
 void gemm_case1(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 {
-  for (reg i = 0; i < m; ++i)
-  {
-    for (reg j = 0; j < p; ++j)
-    {
-      reg tmpc = 0;
-      for (reg k = 0; k < n; ++k)
-      {
-        reg tmpa = A[i * n + k];
-        reg tmpb = B[k * p + j];
-        tmpc += tmpa * tmpb;
-      }
-      C[i * p + j] = tmpc;
-    }
-  }
+  multiply<Case1>(A, B, C);
 }
-
-#undef m
-#undef n
-#undef p
-
-#define m case2_m
-#define n case2_n
-#define p case2_p
 
 void gemm_case2(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 {
-  for (reg i = 0; i < m; ++i)
-  {
-    for (reg j = 0; j < p; ++j)
-    {
-      reg tmpc = 0;
-      for (reg k = 0; k < n; ++k)
-      {
-        reg tmpa = A[i * n + k];
-        reg tmpb = B[k * p + j];
-        tmpc += tmpa * tmpb;
-      }
-      C[i * p + j] = tmpc;
-    }
-  }
+  multiply<Case2>(A, B, C);
 }
-
-#undef m
-#undef n
-#undef p
-
-#define m case3_m
-#define n case3_n
-#define p case3_p
 
 void gemm_case3(ptr_reg A, ptr_reg B, ptr_reg C, ptr_reg buffer)
 {
-  for (reg i = 0; i < m; ++i)
-  {
-    for (reg j = 0; j < p; ++j)
-    {
-      reg tmpc = 0;
-      for (reg k = 0; k < n; ++k)
-      {
-        reg tmpa = A[i * n + k];
-        reg tmpb = B[k * p + j];
-        tmpc += tmpa * tmpb;
-      }
-      C[i * p + j] = tmpc;
-    }
-  }
+  multiply<Case3>(A, B, C);
 }
-
-#undef m
-#undef n
-#undef p
